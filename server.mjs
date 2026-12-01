@@ -17,10 +17,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,description TEXT NOT NULL,style TEXT NOT NULL,palette TEXT NOT NULL,variant INTEGER NOT NULL,createdAt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS password_resets(token TEXT PRIMARY KEY,user_id TEXT NOT NULL UNIQUE REFERENCES users(id),expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,title TEXT NOT NULL,description TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('draft','published')),createdAt TEXT NOT NULL,updatedAt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS signup_mail(id TEXT PRIMARY KEY,user_id TEXT NOT NULL UNIQUE REFERENCES users(id),createdAt TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,nextAttempt INTEGER NOT NULL DEFAULT 0);`);
 // Additive migration keeps accounts created before phase 4 intact.
 if(!db.prepare('PRAGMA table_info(users)').all().some(column=>column.name==='bio'))db.exec("ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT ''");
-const publicUser=u=>u?{id:u.id,name:u.name,email:u.email,bio:u.bio||''}:null;
+const courseAdminIds=new Set((process.env.ADMIN_USER_IDS||'').split(',').map(value=>value.trim()).filter(Boolean));
+const isCourseAdmin=user=>Boolean(user&&courseAdminIds.has(user.id));
+const publicUser=u=>u?{id:u.id,name:u.name,email:u.email,bio:u.bio||'',isAdmin:isCourseAdmin(u)}:null;
 const production=process.env.NODE_ENV==='production';
 const mailer=createMailer();
 const adminEmail='hesam67mk@gmail.com';
@@ -78,6 +81,25 @@ export const server=http.createServer(async(req,res)=>{
       }
       if(path==='health'&&req.method==='GET')return json(res,200,{ok:true});
       const user=sessionUser(req);
+      if(path==='courses'&&req.method==='GET')return json(res,200,{courses:db.prepare("SELECT * FROM courses WHERE status='published' ORDER BY updatedAt DESC,id").all()});
+      if(path.startsWith('courses/')&&req.method==='GET'){
+        const course=db.prepare("SELECT * FROM courses WHERE id=? AND status='published'").get(path.slice(8));
+        return course?json(res,200,{course}):json(res,404,{error:'دوره پیدا نشد.'});
+      }
+      if(path==='admin/courses'||path.startsWith('admin/courses/')){
+        if(!user)return json(res,401,{error:'برای مدیریت دوره‌ها وارد حساب شوید.'});
+        if(!isCourseAdmin(user))return json(res,403,{error:'فقط مدیر می‌تواند دوره‌ها را مدیریت کند.'});
+        const courseId=path==='admin/courses'?null:path.slice(14);
+        const existing=courseId?db.prepare('SELECT * FROM courses WHERE id=?').get(courseId):null;
+        if(courseId&&!existing)return json(res,404,{error:'دوره پیدا نشد.'});
+        if(req.method==='GET')return json(res,200,courseId?{course:existing}:{courses:db.prepare('SELECT * FROM courses ORDER BY updatedAt DESC,id').all()});
+        const payload=await body(req);
+        if(!validString(payload.title,1,120)||/[\x00-\x1f\x7f]/.test(payload.title)||!validString(payload.description,1,5000)||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(payload.description)||!['draft','published'].includes(payload.status))return json(res,400,{error:'عنوان ۱ تا ۱۲۰ کاراکتر، توضیحات ۱ تا ۵۰۰۰ کاراکتر و وضعیت معتبر وارد کنید.'});
+        const id=courseId||randomUUID(),now=new Date().toISOString();
+        if(existing)db.prepare('UPDATE courses SET title=?,description=?,status=?,updatedAt=? WHERE id=?').run(payload.title.trim(),payload.description.trim(),payload.status,now,id);
+        else db.prepare('INSERT INTO courses VALUES(?,?,?,?,?,?)').run(id,payload.title.trim(),payload.description.trim(),payload.status,now,now);
+        return json(res,existing?200:201,{course:db.prepare('SELECT * FROM courses WHERE id=?').get(id)});
+      }
       if(path==='session'&&req.method==='GET')return json(res,200,{service:'mehrad-ai',user:publicUser(user),features:{passwordReset:resetEnabled}});
       if(path==='profile'){
         if(!user)return json(res,401,{error:'برای مدیریت پروفایل وارد حساب شوید.'});
@@ -143,7 +165,7 @@ export const server=http.createServer(async(req,res)=>{
             db.exec('COMMIT');
           }catch(e){db.exec('ROLLBACK');if(e.code?.includes('CONSTRAINT')||String(e.message).includes('UNIQUE'))return json(res,409,{error:'این ایمیل قبلاً ثبت شده است.'});throw e;}
           void deliverSignupMail();
-          loginCookie(res,id);return json(res,201,{user:{id,name:b.name.trim(),email,bio:''}});
+          loginCookie(res,id);return json(res,201,{user:publicUser({id,name:b.name.trim(),email,bio:''})});
         }
         const found=db.prepare('SELECT * FROM users WHERE email=?').get(email);const [salt,stored]=found?found.password.split(':'):['00000000000000000000000000000000','00'.repeat(64)];const hash=await scrypt(b.password,salt,64);
         if(!found||!timingSafeEqual(hash,Buffer.from(stored,'hex'))||db.prepare('SELECT password FROM users WHERE id=?').get(found.id)?.password!==found.password)return json(res,401,{error:'ایمیل یا رمز عبور درست نیست.'});
@@ -162,7 +184,7 @@ export const server=http.createServer(async(req,res)=>{
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);return res.end();}
     let path;try{path=decodeURIComponent(url.pathname);}catch{res.writeHead(400);return res.end();}
-    const allowed=['/index.html','/styles.css','/studio.js','/profile-store.js','/logo.js','/brand.png','/Vazirmatn.woff2','/design-reference.html'];
+    const allowed=['/index.html','/styles.css','/studio.js','/courses-ui.js','/profile-store.js','/logo.js','/brand.png','/Vazirmatn.woff2','/design-reference.html'];
     if(path==='/')path='/index.html';
     if(!allowed.includes(path)){res.writeHead(404);return res.end('Not found');}
     const file=resolve(root,`.${path}`);

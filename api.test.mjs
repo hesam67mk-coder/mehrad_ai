@@ -62,7 +62,7 @@ test('profile edits persist, legacy accounts migrate and private routes require 
   const edited={name:'  نام تازهٔ من  ',bio:'طراح برند\nعلاقه‌مند به ایده‌های تازه'};
   assert.equal((await post('profile',{...edited,id:otherUser.id,email:otherUser.email,password:'replacement-password',role:'admin'},cookie,{Origin:'https://untrusted.example'})).status,403);
   const saved=await post('profile',{...edited,id:otherUser.id,email:otherUser.email,password:'replacement-password',role:'admin'},cookie);assert.equal(saved.status,200);
-  assert.deepEqual((await saved.json()).user,{id:'legacy-user',name:edited.name.trim(),email:credentials.email,bio:edited.bio});
+  assert.deepEqual((await saved.json()).user,{id:'legacy-user',name:edited.name.trim(),email:credentials.email,bio:edited.bio,isAdmin:false});
   assert.equal((await(await fetch(base+'/api/profile',{headers:{Cookie:otherCookie}})).json()).user.name,otherUser.name);
   for(const invalid of [{name:' ',bio:''},{name:'a'.repeat(81),bio:''},{name:'A\nB',bio:''},{name:'Valid',bio:'a'.repeat(301)},{name:'Valid',bio:{}}])assert.equal((await post('profile',invalid,cookie)).status,400);
   assert.equal((await(await fetch(base+'/api/profile',{headers:{Cookie:cookie}})).json()).user.name,edited.name.trim());
