@@ -36,13 +36,18 @@ test('registration, authentication, persistence and account isolation',async()=>
   assert.equal((await post('projects',{...project,palette:'invalid'},cookie)).status,400);
   assert.equal((await post('projects',project,cookie,{Origin:'https://untrusted.example'})).status,403);
   const list=await fetch(`${base}/api/projects`,{headers:{Cookie:cookie}});const saved=(await list.json()).projects;assert.equal(saved.length,1);assert.equal(saved[0].name,'روشنا');
+  const catalogProject={...project,palette:'forest',variant:291};
+  const catalogSave=await post('projects',catalogProject,cookie);assert.equal(catalogSave.status,201);assert.equal((await catalogSave.json()).project.variant,291);
+  const restored=(await (await fetch(`${base}/api/projects`,{headers:{Cookie:cookie}})).json()).projects.find(item=>item.variant===291);assert.equal(restored.palette,'forest');
+  for(const variant of [-1,292,1.5,'4'])assert.equal((await post('projects',{...project,variant},cookie)).status,400);
+  assert.equal((await fetch(base+'/logo-catalog.js')).status,200);
   const second=await post('register',{...credentials,email:'second@example.test'});const secondCookie=second.headers.get('set-cookie').split(';')[0];
   assert.deepEqual((await (await fetch(`${base}/api/projects`,{headers:{Cookie:secondCookie}})).json()).projects,[]);
   assert.equal((await post('login',{email:credentials.email,password:'a-wrong-password'})).status,401);
   assert.equal((await post('logout',{},cookie)).status,200);
   assert.equal((await (await fetch(`${base}/api/session`,{headers:{Cookie:cookie}})).json()).user,null);
   const login=await post('login',credentials);assert.equal(login.status,200);const newCookie=login.headers.get('set-cookie').split(';')[0];
-  assert.equal((await (await fetch(`${base}/api/projects`,{headers:{Cookie:newCookie}})).json()).projects.length,1);
+  assert.equal((await (await fetch(`${base}/api/projects`,{headers:{Cookie:newCookie}})).json()).projects.length,2);
 });
 test('private files and unsupported requests cannot be served',async()=>{
   for(const path of ['/server.mjs','/mail.mjs','/package.json','/data/mehrad.sqlite','/.env','/.env.example','/assets/../server.mjs'])assert.equal((await fetch(base+path)).status,404);
