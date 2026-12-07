@@ -6,6 +6,7 @@ import {randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual, crea
 import {promisify} from 'node:util';
 import {DatabaseSync} from 'node:sqlite';
 import {palettes} from './logo.js';
+import {validVariant} from './logo-catalog.js';
 import {createMailer} from './mail.mjs';
 const scrypt=promisify(scryptCallback);
 const root=fileURLToPath(new URL('.',import.meta.url));
@@ -175,7 +176,7 @@ export const server=http.createServer(async(req,res)=>{
       if(path==='projects'){
         if(!user)return json(res,401,{error:'ابتدا وارد حساب شوید.'});
         if(req.method==='GET')return json(res,200,{projects:db.prepare('SELECT id,name,description,style,palette,variant,createdAt FROM projects WHERE user_id=? ORDER BY createdAt DESC').all(user.id)});
-        const b=await body(req);if(!validString(b.name,1,40)||typeof b.description!=='string'||b.description.length>800||!['minimal','bold','organic'].includes(b.style)||!Object.hasOwn(palettes,b.palette)||!Number.isInteger(b.variant)||b.variant<0||b.variant>3)return json(res,400,{error:'اطلاعات طرح معتبر نیست.'});
+        const b=await body(req);if(!validString(b.name,1,40)||typeof b.description!=='string'||b.description.length>800||!['minimal','bold','organic'].includes(b.style)||!Object.hasOwn(palettes,b.palette)||!validVariant(b.variant))return json(res,400,{error:'اطلاعات طرح معتبر نیست.'});
         if(db.prepare('SELECT COUNT(*) AS count FROM projects WHERE user_id=?').get(user.id).count>=100)return json(res,409,{error:'حداکثر ۱۰۰ طرح در نسخهٔ آزمایشی قابل ذخیره است.'});
         const id=randomUUID(),createdAt=new Date().toISOString();db.prepare('INSERT INTO projects VALUES(?,?,?,?,?,?,?,?)').run(id,user.id,b.name.trim(),b.description,b.style,b.palette,b.variant,createdAt);
         return json(res,201,{project:{id,name:b.name.trim(),description:b.description,style:b.style,palette:b.palette,variant:b.variant,createdAt}});
@@ -184,7 +185,7 @@ export const server=http.createServer(async(req,res)=>{
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);return res.end();}
     let path;try{path=decodeURIComponent(url.pathname);}catch{res.writeHead(400);return res.end();}
-    const allowed=['/index.html','/styles.css','/vivid.css','/studio.js','/courses-ui.js','/profile-store.js','/logo.js','/brand.png','/Vazirmatn.woff2','/design-reference.html'];
+    const allowed=['/index.html','/styles.css','/vivid.css','/studio.js','/courses-ui.js','/profile-store.js','/logo.js','/logo-catalog.js','/brand.png','/Vazirmatn.woff2','/design-reference.html'];
     if(path==='/')path='/index.html';
     if(!allowed.includes(path)){res.writeHead(404);return res.end('Not found');}
     const file=resolve(root,`.${path}`);
